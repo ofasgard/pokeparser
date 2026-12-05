@@ -193,52 +193,6 @@ fn pokechar_formatter(Pokechar encoded) {
     return std::format("{}", d);
 };
 
-// Custom formatter used to automatically decrypt values protect by the "security key".
-
-u8 global_security_key[4]; // TODO hardcoded
-global_security_key[0] = 0x49;
-global_security_key[1] = 0x83;
-global_security_key[2] = 0x12;
-global_security_key[3] = 0xAC;
-
-struct EncryptedU32 {
-	u8 raw[4];
-}[[format("encrypted_u32_formatter")]];
-
-fn encrypted_u32_formatter(EncryptedU32 encrypted) {
-	u8 decrypted[4];
-	
-	for (u8 i = 0, i < 4, i += 1) {
-		decrypted[i] = encrypted.raw[i] ^ global_security_key[i];
-	}
-
-	le u32 result;
-	result += (decrypted[3] << 24);
-	result += (decrypted[2] << 16);
-	result += (decrypted[1] << 8);
-	result += decrypted[0];
-	
-	return std::format("{} (decrypted)", result);
-};
-
-struct EncryptedU16 {
-	u8 raw[2];
-}[[format("encrypted_u16_formatter")]];
-
-fn encrypted_u16_formatter(EncryptedU16 encrypted) {
-	u8 decrypted[2];
-	
-	for (u8 i = 0, i < 2, i += 1) {
-		decrypted[i] = encrypted.raw[i] ^ global_security_key[i];
-	}
-
-	le u16 result;
-	result += (decrypted[1] << 8);
-	result += decrypted[0];
-	
-	return std::format("{} (decrypted)", result);
-};
-
 // Data structure used to hold data about Pokemon.
 
 struct PokemonData {
@@ -286,7 +240,7 @@ struct TrainerOptions {
 
 struct TrainerInfoSection {
     le u32 game_code @ $ + 0xAC;
-    le u8 security_key[4] @ $ + 0xAF8; // Certain values are XOR-encrypted with this
+    le u32 security_key @ $ + 0xAF8; // Certain values are XOR-encrypted with this
 
     le Pokechar player_name[8];
     le u8 player_gender;
@@ -301,14 +255,14 @@ struct TrainerInfoSection {
 
 struct ItemEntry {
     le u16 item_index;
-    le EncryptedU16 item_quantity_encrypted;
+    le u16 item_quantity_encrypted;
 };
 
 struct InventorySection {
     le u8 team_size @ $ + 0x34;
     le PokemonData team_pokemon[6] @ $ + 0x38;
-    le EncryptedU32 money @ $ + 0x290;
-    le EncryptedU16 coins_encrypted @ $ + 0x294;
+    le u32 money_encrypted @ $ + 0x290;
+    le u16 coins_encrypted @ $ + 0x294;
     le ItemEntry pc_items[30] @ $ + 0x298;
     le ItemEntry pocket_items[42] @ $ + 0x310;
     le ItemEntry key_items[30] @ $ + 0x3B8;
@@ -363,12 +317,26 @@ struct RecordedBattleBlock {} [[fixed_size(0x1000)]];
 
 // Instantiation.
 
-struct FireRedLeafGreenSaveGame {
+le u32 security_key_a out;
+le u32 security_key_b out;
+
+fn extract_security_key(SaveGameBlock save) {
+	for (u8 i = 0, i < 14, i += 1) {
+		if (save.sections[i].section_id == 0) {
+			return save.sections[i].trainer_section.security_key;
+		}
+	}
+};
+
+struct FRLGSaveGame {
     SaveGameBlock savegame_a @ $ + 0x0;
     SaveGameBlock savegame_b @ $ + 0xE000;
     HallOfFameBlock hof @ $ + 0x1C000;
     MysteryGiftBlock mystery @ $ + 0x1E000;
     RecordedBattleBlock battle @ $ + 0x1F000;
+    
+    security_key_a = extract_security_key(savegame_a);
+    security_key_b = extract_security_key(savegame_b);
 };
 
-FireRedLeafGreenSaveGame savegame @ 0x0;
+FRLGSaveGame savegame @ 0x0;
